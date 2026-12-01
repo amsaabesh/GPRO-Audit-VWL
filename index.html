@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="GPRO Audit">
+    <title>Weekly GPRO Inventory Audit (Cloud Sync)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <!-- Firebase SDKs for Real-Time Sync -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+    <style>
+        :root {
+            --primary: #1e293b;
+            --accent: #2563eb;
+            --bg: #f1f5f9;
+            --card: #ffffff;
+            --border: #cbd5e1;
+            --text: #0f172a;
+            --muted: #64748b;
+            --success: #16a34a;
+            --danger: #dc2626;
+        }
+        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { margin: 0; padding: 0; background: var(--bg); color: var(--text); padding-bottom: 95px; }
+
+        header {
+            background: var(--primary);
+            color: white;
+            padding: 16px;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+        }
+        .header-top { display: flex; justify-content: space-between; align-items: center; max-width: 1200px; margin: 0 auto; }
+        header h1 { margin: 0; font-size: 18px; font-weight: 700; }
+        .badge { background: rgba(255,255,255,0.15); padding: 4px 10px; border-radius: 20px; font-size: 12px; transition: 0.3s; }
+        .badge.synced { background: #16a34a; color: white; }
+        .badge.offline { background: #dc2626; color: white; }
+
+        .container { max-width: 1200px; margin: 16px auto; padding: 0 12px; }
+
+        .meta-card {
+            background: var(--card);
+            padding: 16px;
+            border-radius: 12px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+        .form-group label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+        .form-group input, .form-group select {
+            width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 8px;
+            font-size: 16px; background: #fff;
+        }
+
+        .tabs-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+        .tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+        .tab-btn {
+            padding: 10px 16px; border: none; border-radius: 8px; background: #e2e8f0;
+            color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap;
+        }
+        .tab-btn.active { background: var(--accent); color: white; }
+        .btn-add {
+            padding: 9px 14px; border: none; border-radius: 8px; background: var(--primary);
+            color: white; font-weight: 600; font-size: 13px; cursor: pointer;
+        }
+
+        .table-wrapper {
+            background: var(--card); border-radius: 12px; overflow-x: auto;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+        }
+        table { width: 100%; border-collapse: collapse; min-width: 980px; }
+        th, td { border: 1px solid var(--border); padding: 8px 6px; text-align: center; font-size: 13px; }
+        th { background: #f8fafc; font-weight: 700; color: var(--primary); }
+        .group-header { background: #e2e8f0; font-size: 14px; }
+        td input {
+            width: 100%; min-width: 55px; padding: 6px; border: 1px solid #e2e8f0;
+            border-radius: 4px; text-align: center; font-size: 14px;
+        }
+        td input:focus { outline: none; border-color: var(--accent); background: #eff6ff; }
+        .line-cell { font-weight: 700; background: #f8fafc; min-width: 90px; }
+        .total-row td { font-weight: 700; background: #f1f5f9; font-size: 14px; }
+        .empty-notice { padding: 24px; text-align: center; color: var(--muted); font-size: 14px; }
+
+        .mobile-cards { display: none; }
+        .line-card {
+            background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 12px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08); border-left: 4px solid var(--accent);
+        }
+        .card-header {
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid #f1f5f9; padding-bottom: 8px; margin-bottom: 10px;
+        }
+        .card-title { font-size: 17px; font-weight: 700; color: var(--primary); }
+        .card-dept { font-size: 11px; background: #dbeafe; color: #1e40af; padding: 3px 8px; border-radius: 12px; font-weight: 600; }
+        .card-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+        .card-sub-title { grid-column: 1 / -1; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-top: 6px; }
+        .mini-field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+        .mini-field input {
+            width: 100%; padding: 8px 4px; border: 1px solid var(--border); border-radius: 6px;
+            text-align: center; font-size: 16px; font-weight: 600;
+        }
+
+        .summary-box {
+            background: var(--primary); color: white; padding: 14px; border-radius: 12px;
+            margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px;
+            text-align: center;
+        }
+        .sum-item span { display: block; font-size: 11px; color: #94a3b8; }
+        .sum-item strong { font-size: 18px; }
+
+        .bottom-bar {
+            position: fixed; bottom: 0; left: 0; right: 0; background: white;
+            padding: 10px 16px; box-shadow: 0 -2px 10px rgba(0,0,0,0.1);
+            display: flex; gap: 8px; justify-content: center; z-index: 100;
+        }
+        .btn {
+            padding: 12px 14px; border: none; border-radius: 8px; font-weight: 600;
+            font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 6px;
+        }
+        .btn-excel { background: var(--success); color: white; flex: 2; justify-content: center; max-width: 240px; }
+        .btn-backup { background: #334155; color: white; }
+        .btn-reset { background: #fee2e2; color: var(--danger); }
+
+        @media (max-width: 768px) {
+            .table-wrapper { display: none; }
+            .mobile-cards { display: block; }
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="header-top">
+        <h1>Weekly GPRO Inventory Audit</h1>
+        <span class="badge" id="saveStatus">Connecting...</span>
+    </div>
+</header>
+
+<div class="container">
+    <div class="meta-card">
+        <div class="form-group">
+            <label>Your Name (Who is updating)</label>
+            <input type="text" id="operatorName" value="Mahir" onchange="saveLocalOperator()" placeholder="e.g. Mahir or Jakir">
+        </div>
+        <div class="form-group">
+            <label>Audit Date</label>
+            <input type="date" id="auditDate" onchange="saveMetaToCloud()">
+        </div>
+        <div class="form-group">
+            <label>Unit (Shared Live Data)</label>
+            <select id="unitSelect" onchange="handleUnitChange()">
+                <option value="VWL">VWL (A01-A15, VF1-VF3)</option>
+                <option value="DWL">DWL (B01-B15, DF1-DF4)</option>
+                <option value="VWL2">VWL2 (A16-A30, VF5-VF8)</option>
+                <option value="NFL2">NFL2 (C16-C19, Blank Fold/Fin)</option>
+                <option value="NFL">NFL (C01-C15 + A01-A15, NF5-NF8)</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>Unit Display Name (Excel Header)</label>
+            <input type="text" id="unitName" value="VWL" oninput="saveMetaToCloud()">
+        </div>
+    </div>
+
+    <div class="tabs-row">
+        <div class="tabs">
+            <button class="tab-btn active" onclick="filterSection('ALL', this)">All Lines</button>
+            <button class="tab-btn" onclick="filterSection('Sewing', this)">Sewing</button>
+            <button class="tab-btn" onclick="filterSection('Finishing', this)">Finishing</button>
+            <button class="tab-btn" onclick="filterSection('Folding', this)">Folding</button>
+        </div>
+        <button class="btn-add" onclick="addCustomLine()">+ Add Line</button>
+    </div>
+
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th rowspan="2">Dept</th>
+                    <th rowspan="2">Line No.</th>
+                    <th colspan="6" class="group-header">G2 Terminal</th>
+                    <th colspan="2" class="group-header">Gablet</th>
+                    <th rowspan="2">Tag Stand</th>
+                    <th colspan="2" class="group-header">Signature</th>
+                </tr>
+                <tr>
+                    <th>Given</th>
+                    <th>Active</th>
+                    <th>Stock</th>
+                    <th>G2 Damage/<br>Missing</th>
+                    <th>Cable<br>Damage</th>
+                    <th>Note</th>
+                    <th>Active</th>
+                    <th>Cable<br>Damage</th>
+                    <th>SV</th>
+                    <th>Executive</th>
+                </tr>
+            </thead>
+            <tbody id="desktopTableBody"></tbody>
+            <tfoot>
+                <tr class="total-row" id="desktopTotalRow"></tr>
+            </tfoot>
+        </table>
+        <div id="emptyState" class="empty-notice" style="display:none;">
+            No lines in this section for the selected unit. Click "+ Add Line" to add one manually if needed.
+        </div>
+    </div>
+
+    <div class="mobile-cards" id="mobileCardsContainer"></div>
+
+    <div class="summary-box" id="liveSummary"></div>
+</div>
+
+<div class="bottom-bar">
+    <button class="btn btn-excel" onclick="exportToExcel()">📥 Download Excel</button>
+    <button class="btn btn-backup" onclick="exportJSON()">💾 Backup</button>
+    <label class="btn btn-backup" style="margin:0; cursor:pointer;">
+        📂 Restore <input type="file" accept=".json" onchange="importJSON(event)" style="display:none;">
+    </label>
+    <button class="btn btn-reset" onclick="resetToUnitDefault()">↺ Reset Unit</button>
+</div>
+
+<script>
+    // =========================================================================
+    // নিচের লিংকটি পরিবর্তন করে আপনার কপি করা Firebase Realtime Database URL বসান
+    // =========================================================================
+    const FIREBASE_DB_URL = "https://gpro-vwl-only-default-rtdb.asia-southeast1.firebasedatabase.app"; 
+
+    firebase.initializeApp({ databaseURL: FIREBASE_DB_URL });
+    const db = firebase.database();
+
+    let currentFilter = 'ALL';
+    let auditRows = [];
+    let currentUnitRef = null;
+    let isInitialLoad = true;
+
+    function makeZeroRow(dept, line) {
+        return {
+            dept, line,
+            g2_given: 0, g2_active: 0, g2_stock: 0, g2_damage: 0, g2_cable: 0, g2_note: '',
+            gab_active: 0, gab_cable: 0, tag_stand: 0, sv: '', exec: ''
+        };
+    }
+
+    function getUnitTemplate(unit) {
+        const rows = [];
+        if (unit === 'VWL') {
+            for (let i = 1; i <= 15; i++) rows.push(makeZeroRow('Sewing', `A-${i < 10 ? '0' + i : i}`));
+            for (let i = 1; i <= 3; i++) rows.push(makeZeroRow('Finishing', `VF-${i}`));
+            for (let i = 1; i <= 3; i++) rows.push(makeZeroRow('Folding', `VF-${i}`));
+            rows.push(makeZeroRow('Folding', 'Metal Pass'));
+        }
+        else if (unit === 'DWL') {
+            for (let i = 1; i <= 15; i++) rows.push(makeZeroRow('Sewing', `B-${i < 10 ? '0' + i : i}`));
+            for (let i = 1; i <= 4; i++) rows.push(makeZeroRow('Finishing', `DF-${i}`));
+            for (let i = 1; i <= 4; i++) rows.push(makeZeroRow('Folding', `DF-${i}`));
+        }
+        else if (unit === 'VWL2') {
+            for (let i = 16; i <= 30; i++) rows.push(makeZeroRow('Sewing', `A-${i}`));
+            for (let i = 5; i <= 8; i++) rows.push(makeZeroRow('Finishing', `VF-${i}`));
+            for (let i = 5; i <= 8; i++) rows.push(makeZeroRow('Folding', `VF-${i}`));
+        }
+        else if (unit === 'NFL2') {
+            for (let i = 16; i <= 19; i++) rows.push(makeZeroRow('Sewing', `C-${i}`));
+        }
+        else if (unit === 'NFL') {
+            for (let i = 1; i <= 15; i++) rows.push(makeZeroRow('Sewing', `C-${i < 10 ? '0' + i : i}`));
+            for (let i = 1; i <= 15; i++) rows.push(makeZeroRow('Sewing', `A-${i < 10 ? '0' + i : i}`));
+            for (let i = 5; i <= 8; i++) rows.push(makeZeroRow('Finishing', `NF-${i}`));
+            for (let i = 5; i <= 8; i++) rows.push(makeZeroRow('Folding', `NF-${i}`));
+        }
+        return rows;
+    }
+
+    function saveLocalOperator() {
+        localStorage.setItem('gpro_audit_last_operator', document.getElementById('operatorName').value);
+    }
+
+    // কানেকশন স্ট্যাটাস মনিটর
+    db.ref('.info/connected').on('value', (snap) => {
+        const badge = document.getElementById('saveStatus');
+        if (snap.val() === true) {
+            badge.innerText = 'Live Synced ●';
+            badge.className = 'badge synced';
+        } else {
+            badge.innerText = 'Offline / Reconnecting...';
+            badge.className = 'badge offline';
+        }
+    });
+
+    // সিলেক্ট করা ইউনিটের লাইভ ডেটা শোনা (Real-time Listener)
+    function listenToUnit(unit) {
+        if (currentUnitRef) currentUnitRef.off();
+        currentUnitRef = db.ref(`gpro_units/${unit}`);
+
+        currentUnitRef.on('value', (snapshot) => {
+            const data = snapshot.val();
+            if (data) {
+                document.getElementById('auditDate').value = data.date || new Date().toISOString().split('T')[0];
+                document.getElementById('unitName').value = data.unitName || unit;
+                
+                // Firebase অ্যারে বা অবজেক্ট হ্যান্ডেল করা
+                const rawRows = data.rows || [];
+                auditRows = Array.isArray(rawRows) ? rawRows : Object.values(rawRows);
+            } else {
+                // প্রথমবার এই ইউনিট ওপেন করলে ডিফল্ট টেমপ্লেট সেভ হবে
+                const defaultDate = new Date().toISOString().split('T')[0];
+                document.getElementById('auditDate').value = defaultDate;
+                document.getElementById('unitName').value = unit;
+                auditRows = getUnitTemplate(unit);
+                currentUnitRef.set({
+                    date: defaultDate,
+                    unitName: unit,
+                    rows: auditRows
+                });
+            }
+
+            // ইউজার কোনো ইনপুট বক্সে টাইপ করার সময় যেন কার্সার লাফ না দেয়
+            const activeEl = document.activeElement;
+            if (!activeEl || !activeEl.dataset.rowIdx) {
+                renderAll();
+            } else {
+                // শুধু অন্য যেসব ইনপুট বক্সে ইউজার এখন টাইপ করছেন না, সেগুলো আপডেট হবে
+                syncNonFocusedInputs();
+                updateTotals();
+            }
+        });
+    }
+
+    function syncNonFocusedInputs() {
+        const activeEl = document.activeElement;
+        document.querySelectorAll('[data-row-idx]').forEach(input => {
+            if (input === activeEl) return;
+            const idx = input.dataset.rowIdx;
+            const field = input.dataset.field;
+            if (auditRows[idx] && auditRows[idx][field] !== undefined) {
+                input.value = auditRows[idx][field];
+            }
+        });
+    }
+
+    window.onload = () => {
+        const lastOp = localStorage.getItem('gpro_audit_last_operator');
+        if (lastOp) document.getElementById('operatorName').value = lastOp;
+
+        const savedUnit = localStorage.getItem('gpro_audit_last_unit') || 'VWL';
+        document.getElementById('unitSelect').value = savedUnit;
+        listenToUnit(savedUnit);
+    };
+
+    function handleUnitChange() {
+        const unit = document.getElementById('unitSelect').value;
+        localStorage.setItem('gpro_audit_last_unit', unit);
+        listenToUnit(unit);
+    }
+
+    function saveMetaToCloud() {
+        const unit = document.getElementById('unitSelect').value;
+        db.ref(`gpro_units/${unit}`).update({
+            date: document.getElementById('auditDate').value,
+            unitName: document.getElementById('unitName').value
+        });
+    }
+
+    // শুধু নির্দিষ্ট সেলটি ক্লাউডে আপডেট হবে, তাই ২ জন একসাথে কাজ করলেও কনফ্লিক্ট হবে না
+    function updateField(index, field, value) {
+        auditRows[index][field] = value;
+        const unit = document.getElementById('unitSelect').value;
+        const operator = document.getElementById('operatorName').value || 'Unknown';
+        
+        db.ref(`gpro_units/${unit}/rows/${index}`).update({
+            [field]: value,
+            lastUpdatedBy: operator
+        });
+        updateTotals();
+    }
+
+    function resetToUnitDefault() {
+        const unit = document.getElementById('unitSelect').value;
+        if (confirm(`সতর্কতা: এটি সবার ডিভাইস থেকে ${unit}-এর সব ডেটা 0 করে দেবে! আপনি কি নিশ্চিত?`)) {
+            const freshRows = getUnitTemplate(unit);
+            db.ref(`gpro_units/${unit}`).set({
+                date: document.getElementById('auditDate').value,
+                unitName: unit,
+                rows: freshRows
+            });
+        }
+    }
+
+    function addCustomLine() {
+        const dept = currentFilter === 'ALL' ? 'Sewing' : currentFilter;
+        const lineName = prompt(`Enter new line name for ${dept}:`, 'New-Line');
+        if (!lineName) return;
+        auditRows.push(makeZeroRow(dept, lineName.trim()));
+        const unit = document.getElementById('unitSelect').value;
+        db.ref(`gpro_units/${unit}/rows`).set(auditRows);
+    }
+
+    function filterSection(dept, btn) {
+        currentFilter = dept;
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderAll();
+    }
+
+    function parseNum(val) {
+        if (val === '' || val === null || val === undefined) return 0;
+        const match = String(val).match(/^-?\d+(\.\d+)?/);
+        return match ? parseFloat(match[0]) : 0;
+    }
+
+    function calculateTotals() {
+        return auditRows.reduce((acc, r) => {
+            acc.g2_given += parseNum(r.g2_given);
+            acc.g2_active += parseNum(r.g2_active);
+            acc.g2_stock += parseNum(r.g2_stock);
+            acc.g2_damage += parseNum(r.g2_damage);
+            acc.g2_cable += parseNum(r.g2_cable);
+            acc.gab_active += parseNum(r.gab_active);
+            acc.gab_cable += parseNum(r.gab_cable);
+            acc.tag_stand += parseNum(r.tag_stand);
+            return acc;
+        }, { g2_given: 0, g2_active: 0, g2_stock: 0, g2_damage: 0, g2_cable: 0, gab_active: 0, gab_cable: 0, tag_stand: 0 });
+    }
+
+    function updateTotals() {
+        const t = calculateTotals();
+        document.getElementById('desktopTotalRow').innerHTML = `
+            <td colspan="2">Total</td>
+            <td>${t.g2_given}</td>
+            <td>${t.g2_active}</td>
+            <td>${t.g2_stock}</td>
+            <td>${t.g2_damage}</td>
+            <td>${t.g2_cable}</td>
+            <td>-</td>
+            <td>${t.gab_active}</td>
+            <td>${t.gab_cable}</td>
+            <td>${t.tag_stand}</td>
+            <td colspan="2"></td>
+        `;
+
+        document.getElementById('liveSummary').innerHTML = `
+            <div class="sum-item"><span>G2 Given</span><strong>${t.g2_given}</strong></div>
+            <div class="sum-item"><span>G2 Active</span><strong>${t.g2_active}</strong></div>
+            <div class="sum-item"><span>G2 Stock</span><strong>${t.g2_stock}</strong></div>
+            <div class="sum-item"><span>Dmg/Miss</span><strong>${t.g2_damage}</strong></div>
+            <div class="sum-item"><span>G2 Cable</span><strong>${t.g2_cable}</strong></div>
+            <div class="sum-item"><span>Gablet</span><strong>${t.gab_active}</strong></div>
+            <div class="sum-item"><span>Tag Stand</span><strong>${t.tag_stand}</strong></div>
+        `;
+    }
+
+    function renderAll() {
+        const tbody = document.getElementById('desktopTableBody');
+        const cards = document.getElementById('mobileCardsContainer');
+        const emptyState = document.getElementById('emptyState');
+        tbody.innerHTML = '';
+        cards.innerHTML = '';
+
+        let visibleCount = 0;
+
+        auditRows.forEach((row, idx) => {
+            if (currentFilter !== 'ALL' && row.dept !== currentFilter) return;
+            visibleCount++;
+
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${row.dept}</td>
+                <td class="line-cell"><input type="text" data-row-idx="${idx}" data-field="line" value="${row.line}" onchange="updateField(${idx}, 'line', this.value)" style="font-weight:bold;"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="g2_given" value="${row.g2_given}" oninput="updateField(${idx}, 'g2_given', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="g2_active" value="${row.g2_active}" oninput="updateField(${idx}, 'g2_active', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="g2_stock" value="${row.g2_stock}" oninput="updateField(${idx}, 'g2_stock', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="g2_damage" value="${row.g2_damage}" oninput="updateField(${idx}, 'g2_damage', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="g2_cable" value="${row.g2_cable}" oninput="updateField(${idx}, 'g2_cable', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="g2_note" placeholder="Note" value="${row.g2_note || ''}" oninput="updateField(${idx}, 'g2_note', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="gab_active" value="${row.gab_active}" oninput="updateField(${idx}, 'gab_active', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="gab_cable" value="${row.gab_cable}" oninput="updateField(${idx}, 'gab_cable', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="tag_stand" value="${row.tag_stand}" oninput="updateField(${idx}, 'tag_stand', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="sv" placeholder="SV" value="${row.sv || ''}" oninput="updateField(${idx}, 'sv', this.value)"></td>
+                <td><input type="text" data-row-idx="${idx}" data-field="exec" placeholder="Exec" value="${row.exec || ''}" oninput="updateField(${idx}, 'exec', this.value)"></td>
+            `;
+            tbody.appendChild(tr);
+
+            const card = document.createElement('div');
+            card.className = 'line-card';
+            card.innerHTML = `
+                <div class="card-header">
+                    <span class="card-title">${row.line}</span>
+                    <span class="card-dept">${row.dept} ${row.lastUpdatedBy ? '• ' + row.lastUpdatedBy : ''}</span>
+                </div>
+                <div class="card-grid">
+                    <div class="card-sub-title">G2 Terminal</div>
+                    <div class="mini-field"><label>Given</label><input type="text" data-row-idx="${idx}" data-field="g2_given" value="${row.g2_given}" oninput="updateField(${idx}, 'g2_given', this.value)"></div>
+                    <div class="mini-field"><label>Active</label><input type="text" data-row-idx="${idx}" data-field="g2_active" value="${row.g2_active}" oninput="updateField(${idx}, 'g2_active', this.value)"></div>
+                    <div class="mini-field"><label>Stock</label><input type="text" data-row-idx="${idx}" data-field="g2_stock" value="${row.g2_stock}" oninput="updateField(${idx}, 'g2_stock', this.value)"></div>
+                    <div class="mini-field"><label>Dmg/Miss</label><input type="text" data-row-idx="${idx}" data-field="g2_damage" value="${row.g2_damage}" oninput="updateField(${idx}, 'g2_damage', this.value)"></div>
+                    <div class="mini-field"><label>Cable Dmg</label><input type="text" data-row-idx="${idx}" data-field="g2_cable" value="${row.g2_cable}" oninput="updateField(${idx}, 'g2_cable', this.value)"></div>
+                    <div class="mini-field"><label>Note</label><input type="text" data-row-idx="${idx}" data-field="g2_note" placeholder="Note" value="${row.g2_note || ''}" oninput="updateField(${idx}, 'g2_note', this.value)"></div>
+
+                    <div class="card-sub-title">Gablet & Tag Stand</div>
+                    <div class="mini-field"><label>Gablet Act</label><input type="text" data-row-idx="${idx}" data-field="gab_active" value="${row.gab_active}" oninput="updateField(${idx}, 'gab_active', this.value)"></div>
+                    <div class="mini-field"><label>Gablet Cbl</label><input type="text" data-row-idx="${idx}" data-field="gab_cable" value="${row.gab_cable}" oninput="updateField(${idx}, 'gab_cable', this.value)"></div>
+                    <div class="mini-field"><label>Tag Stand</label><input type="text" data-row-idx="${idx}" data-field="tag_stand" value="${row.tag_stand}" oninput="updateField(${idx}, 'tag_stand', this.value)"></div>
+                </div>
+            `;
+            cards.appendChild(card);
+        });
+
+        emptyState.style.display = visibleCount === 0 ? 'block' : 'none';
+        updateTotals();
+    }
+
+    async function exportToExcel() {
+        const workbook = new ExcelJS.Workbook();
+        const sheet = workbook.addWorksheet('GPRO Audit', {
+            pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
+        });
+
+        const rawDate = document.getElementById('auditDate').value;
+        const formattedDate = rawDate ? rawDate.split('-').reverse().join('-') : '';
+        const unitName = document.getElementById('unitName').value || 'VWL';
+
+        sheet.columns = [
+            { width: 5 },  { width: 12 }, { width: 10 }, { width: 10 },
+            { width: 10 }, { width: 14 }, { width: 14 }, { width: 10 },
+            { width: 12 }, { width: 11 }, { width: 14 }, { width: 14 }
+        ];
+
+        sheet.mergeCells('A1:L1');
+        const titleCell = sheet.getCell('A1');
+        titleCell.value = 'Weekly GPRO Inventory Audit';
+        titleCell.font = { name: 'Calibri', size: 15, bold: true };
+        titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+        sheet.getRow(1).height = 25;
+
+        sheet.mergeCells('A2:F2');
+        sheet.getCell('A2').value = `Date: ${formattedDate}`;
+        sheet.getCell('A2').font = { bold: true, size: 11 };
+
+        sheet.mergeCells('J2:L2');
+        sheet.getCell('J2').value = `Unit: ${unitName}`;
+        sheet.getCell('J2').font = { bold: true, size: 11 };
+        sheet.getCell('J2').alignment = { horizontal: 'right' };
+
+        sheet.mergeCells('A3:G3');
+        sheet.getCell('A3').value = 'G2 Terminal';
+
+        sheet.mergeCells('H3:I3');
+        sheet.getCell('H3').value = 'Gablet';
+
+        sheet.mergeCells('J3:J4');
+        sheet.getCell('J3').value = 'Tag Stand';
+
+        sheet.mergeCells('K3:L3');
+        sheet.getCell('K3').value = 'Signature';
+
+        sheet.getCell('B4').value = 'Line No.';
+        sheet.getCell('C4').value = 'Given';
+        sheet.getCell('D4').value = 'Active';
+        sheet.getCell('E4').value = 'Stock';
+        sheet.getCell('F4').value = 'G2 Damage/\nMissing';
+        sheet.getCell('G4').value = 'Cable\nDamage';
+        sheet.getCell('H4').value = 'Active';
+        sheet.getCell('I4').value = 'Cable\nDamage';
+        sheet.getCell('K4').value = 'SV';
+        sheet.getCell('L4').value = 'Executive';
+
+        sheet.getRow(3).height = 22;
+        sheet.getRow(4).height = 28;
+
+        for (let r = 3; r <= 4; r++) {
+            for (let c = 1; c <= 12; c++) {
+                const cell = sheet.getCell(r, c);
+                cell.font = { bold: true, size: 10 };
+                cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+                cell.border = { top: {style:'thin'}, left: {style:'thin'}, bottom: {style:'thin'}, right: {style:'thin'} };
+            }
+        }
+
+        let currentRow = 5;
+        let deptRanges = {};
+
+        auditRows.forEach((row) => {
+            if (!deptRanges[row.dept]) deptRanges[row.dept] = { start: currentRow, end: currentRow };
+            deptRanges[row.dept].end = currentRow;
+
+            const cableText = row.g2_note ? `${row.g2_cable} (${row.g2_note})` : (row.g2_cable === '' ? '' : Number(row.g2_cable) || row.g2_cable);
+
+            const rObj = sheet.getRow(currentRow);
+            rObj.values = [
+                row.dept,
+                row.line,
+                row.g2_given === '' ? '' : Number(row.g2_given) || row.g2_given,
+                row.g2_active === '' ? '' : Number(row.g2_active) || row.g2_active,
+                row.g2_stock === '' ? '' : Number(row.g2_stock) || row.g2_stock,
+                row.g2_damage === '' ? '' : Number(row.g2_damage) || row.g2_damage,
+                cableText,
+                row.gab_active === '' ? '' : Number(row.gab_active) || row.gab_active,
+                row.gab_cable === '' ? '' : Number(row.gab_cable) || row.gab_cable,
+                row.tag_stand === '' ? '' : Number(row.tag_stand) || row.tag_stand,
+                row.sv || '',
+                row.exec || ''
+            ];
+            rObj.height = 19;
+
+            for (let c = 1; c <= 12; c++) {
+                const cell = sheet.getCell(currentRow, c);
+                cell.alignment = { horizontal: 'center', vertical: 'middle' };
+                cell.font = { size: 10, bold: c === 2 };
+                cell.border = { top: {style:'thin'}, left: {style:'thin'}, bottom: {style:'thin'}, right: {style:'thin'} };
+            }
+            currentRow++;
+        });
+
+        Object.keys(deptRanges).forEach(dept => {
+            const { start, end } = deptRanges[dept];
+            if (end > start) {
+                sheet.mergeCells(`A${start}:A${end}`);
+            }
+            const deptCell = sheet.getCell(`A${start}`);
+            deptCell.value = dept;
+            deptCell.font = { bold: true, size: 10 };
+            deptCell.alignment = { textRotation: 90, horizontal: 'center', vertical: 'middle' };
+        });
+
+        const t = calculateTotals();
+        sheet.mergeCells(`A${currentRow}:B${currentRow}`);
+        sheet.getCell(`A${currentRow}`).value = 'Total';
+        sheet.getCell(`C${currentRow}`).value = t.g2_given;
+        sheet.getCell(`D${currentRow}`).value = t.g2_active;
+        sheet.getCell(`E${currentRow}`).value = t.g2_stock;
+        sheet.getCell(`F${currentRow}`).value = t.g2_damage;
+        sheet.getCell(`G${currentRow}`).value = t.g2_cable;
+        sheet.getCell(`H${currentRow}`).value = t.gab_active;
+        sheet.getCell(`I${currentRow}`).value = t.gab_cable;
+        sheet.getCell(`J${currentRow}`).value = t.tag_stand;
+
+        sheet.getRow(currentRow).height = 22;
+        for (let c = 1; c <= 12; c++) {
+            const cell = sheet.getCell(currentRow, c);
+            cell.font = { bold: true, size: 10 };
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+            cell.border = { top: {style:'thin'}, left: {style:'thin'}, bottom: {style:'thin'}, right: {style:'thin'} };
+        }
+
+        const sigRow = currentRow + 4;
+        const managers = [
+            { cols: 'A:B', title: 'Production\nManager' },
+            { cols: 'D:E', title: 'IE\nManager' },
+            { cols: 'G:H', title: 'Finishing\nManager' },
+            { cols: 'I:J', title: 'Quality\nManager' },
+            { cols: 'K:L', title: 'Factory\nManager' }
+        ];
+
+        sheet.getRow(sigRow).height = 28;
+        managers.forEach(m => {
+            const startCol = m.cols.split(':')[0];
+            const endCol = m.cols.split(':')[1];
+            sheet.mergeCells(`${startCol}${sigRow}:${endCol}${sigRow}`);
+            const cell = sheet.getCell(`${startCol}${sigRow}`);
+            cell.value = m.title;
+            cell.font = { bold: true, size: 10 };
+            cell.alignment = { horizontal: 'center', vertical: 'top', wrapText: true };
+            sheet.getCell(`${startCol}${sigRow}`).border = { top: { style: 'medium' } };
+            sheet.getCell(`${endCol}${sigRow}`).border = { top: { style: 'medium' } };
+        });
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        saveAs(blob, `GPRO_Audit_${unitName}_${formattedDate || 'Report'}.xlsx`);
+    }
+
+    function exportJSON() {
+        const payload = {
+            date: document.getElementById('auditDate').value,
+            unitSelect: document.getElementById('unitSelect').value,
+            unitName: document.getElementById('unitName').value,
+            rows: auditRows
+        };
+        const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+        saveAs(blob, `GPRO_Backup_${document.getElementById('unitSelect').value}_${document.getElementById('auditDate').value}.json`);
+    }
+
+    function importJSON(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            const parsed = JSON.parse(e.target.result);
+            const unit = document.getElementById('unitSelect').value;
+            db.ref(`gpro_units/${unit}`).set({
+                date: parsed.date || document.getElementById('auditDate').value,
+                unitName: parsed.unitName || unit,
+                rows: parsed.rows || []
+            });
+        };
+        reader.readAsText(file);
+    }
+</script>
+</body>
+</html>
